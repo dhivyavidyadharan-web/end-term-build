@@ -1,222 +1,178 @@
-import { describe, it, expect } from "vitest";
-import {
-  DEFAULT_CONFIG,
-  computeExitBy,
-  isExitDue,
-  entryWindow,
-  etToDate,
-  evaluateCandidate,
-  sizePosition,
-  brakeTripped,
-  effectiveCapPct,
-  isVerifiedSender,
-  updateTrust,
-  headlineSimilarity,
-  normalizeUrl,
-  type EvalInput,
-  type CalendarDay,
-} from "@/lib/rules";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_RULES } from "../src/contracts/config";
+import { D } from "../src/contracts/money";
+import { inBuyWindow, sellByInstant } from "../src/contracts/time";
+import { exitSignal } from "../src/execution/exits";
+import { nextTrust } from "../src/learning/trust";
+import { parsePolicy, verifySender } from "../src/policy/policy";
+import { evaluate, type GateCandidate, type GateContext, type GatePortfolio } from "../src/risk/gate";
+import { confirmation, score, sizeShares, targetPct, tooExtended } from "../src/strategy/scoring";
+import { CAL } from "./fakes";
 
-const cfg = DEFAULT_CONFIG;
+const cand = (o: Partial<GateCandidate> = {}): GateCandidate => ({ symbol: "ABCD", qty: 100, price: D(50), score: 0.8, priceAgeSec: 10, ...o });
+const port = (o: Partial<GatePortfolio> = {}): GatePortfolio => ({ equity: D(100000), lastEquity: D(100000), cash: D(100000), exposure: new Map(), held: new Set(), ...o });
+const ctx = (o: Partial<GateContext> = {}): GateContext => ({ marketOpen: true, inWindow: true, inPilot: true, killSwitch: false, halted: false, ...o });
+const failed = (r: ReturnType<typeof evaluate>) => r.checks.filter((c) => !c.pass).map((c) => c.name);
 
-const base: EvalInput = {
-  cfg,
-  ticker: "ACME",
-  direction: "bullish",
-  confidence: 0.85,
-  materiality: 0.8,
-  alreadyPricedIn: false,
-  sector: "Technology",
-  reason: "ACME raised full-year guidance well above consensus after a record quarter, which is not yet in the price.",
-  eventType: "guidance_raise",
-  newsUrl: "https://example.com/acme-guidance",
-  source: "benzinga",
-  isFiling: false,
-  corroborations: 1,
-  trust: 1,
-  price: 50,
-  priceAtNews: 49.5,
-  avgVolume: 2_000_000,
-  asset: { tradable: true, cls: "us_equity", exchange: "NASDAQ", name: "Acme Corp Common Stock", status: "active" },
-  account: { equity: 100_000, cash: 100_000, buyingPower: 100_000, lastEquity: 100_000 },
-  heldNotional: 0,
-  hasOpenTrade: false,
-  entriesToday: 0,
-  window: { ok: true },
-};
-
-describe("position cap and sizing", () => {
-  it("never exceeds the cap, even if config asks for more than 10%", () => {
-    expect(effectiveCapPct({ ...cfg, position_cap_pct: 25 })).toBe(10);
-    const s = sizePosition({
-      cfg: { ...cfg, position_cap_pct: 25, position_min_pct: 30, position_max_pct: 40 },
-      adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 0,
-    });
-    expect(s.pct).toBeLessThanOrEqual(10);
+describe("risk gate boundaries", () => {
+  it("passes a clean candidate and reports every check", () => {
+    const r = evaluate(cand(), port(), DEFAULT_RULES, ctx());
+    expect(r.pass).toBe(true);
+    expect(r.checks.length).toBeGreaterThanOrEqual(10);
   });
-  it("sizes 3-5% by confidence under the default 6% cap", () => {
-    const lo = sizePosition({ cfg, adjConfidence: 0.7, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 0 });
-    const hi = sizePosition({ cfg, adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 0 });
-    expect(lo.pct).toBeGreaterThanOrEqual(2.99);
-    expect(hi.pct).toBeLessThanOrEqual(5.01);
-    expect(hi.pct).toBeGreaterThan(lo.pct);
+  it("stock cap: exactly 10% passes, one cent over fails", () => {
+    expect(evaluate(cand({ qty: 200, price: D(50) }), port(), DEFAULT_RULES, ctx()).pass).toBe(true); // $10,000 = 10%
+    expect(failed(evaluate(cand({ qty: 200, price: D("50.01") }), port(), DEFAULT_RULES, ctx()))).toContain("stock_cap");
   });
-  it("counts existing holdings against the cap", () => {
-    const s = sizePosition({ cfg, adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 5_000 });
-    expect(s.notional).toBeLessThanOrEqual(1_000);
-    const full = sizePosition({ cfg, adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 6_000 });
-    expect(full.qty).toBe(0);
+  it("stock cap counts existing exposure and pending orders", () => {
+    const p = port({ exposure: new Map([["ABCD", D(6000)]]) });
+    expect(failed(evaluate(cand({ qty: 100 }), p, DEFAULT_RULES, ctx()))).toContain("stock_cap"); // 6000 + 5000 > 10000
   });
-  it("low-trust sources shrink the position", () => {
-    const a = sizePosition({ cfg, adjConfidence: 0.9, trust: 1, price: 10, equity: 100_000, cash: 100_000, heldNotional: 0 });
-    const b = sizePosition({ cfg, adjConfidence: 0.9, trust: 0.5, price: 10, equity: 100_000, cash: 100_000, heldNotional: 0 });
-    expect(b.notional).toBeLessThan(a.notional);
+  it("cash floor: cash must stay >= 10%", () => {
+    const p = port({ cash: D(14999) });
+    expect(failed(evaluate(cand({ qty: 100 }), p, DEFAULT_RULES, ctx()))).toContain("cash_floor"); // 14999-5000 < 10000
+    expect(evaluate(cand({ qty: 100 }), port({ cash: D(15000) }), DEFAULT_RULES, ctx()).pass).toBe(true);
+  });
+  it("score threshold: 0.65 passes, 0.649 fails", () => {
+    expect(evaluate(cand({ score: 0.65 }), port(), DEFAULT_RULES, ctx()).pass).toBe(true);
+    expect(failed(evaluate(cand({ score: 0.649 }), port(), DEFAULT_RULES, ctx()))).toContain("score_threshold");
+  });
+  it("daily loss: -2% stops buying, -1.99% does not", () => {
+    expect(failed(evaluate(cand(), port({ equity: D(98000) }), DEFAULT_RULES, ctx()))).toContain("daily_loss");
+    expect(evaluate(cand(), port({ equity: D(98010) }), DEFAULT_RULES, ctx()).pass).toBe(true);
+  });
+  it("fails closed on unknowns", () => {
+    expect(failed(evaluate(cand(), port(), DEFAULT_RULES, ctx({ halted: null })))).toContain("not_halted");
+    expect(failed(evaluate(cand({ priceAgeSec: null }), port(), DEFAULT_RULES, ctx()))).toContain("price_fresh");
+    expect(failed(evaluate(cand({ priceAgeSec: 301 }), port(), DEFAULT_RULES, ctx()))).toContain("price_fresh");
+    expect(evaluate(cand(), port({ equity: null }), DEFAULT_RULES, ctx()).pass).toBe(false);
+  });
+  it("halted, held, kill switch, paused, pilot dates all block", () => {
+    expect(failed(evaluate(cand(), port(), DEFAULT_RULES, ctx({ halted: true })))).toContain("not_halted");
+    expect(failed(evaluate(cand(), port({ held: new Set(["ABCD"]) }), DEFAULT_RULES, ctx()))).toContain("not_held_or_pending");
+    expect(failed(evaluate(cand(), port(), DEFAULT_RULES, ctx({ killSwitch: true })))).toContain("kill_switch_off");
+    expect(failed(evaluate(cand(), port(), { ...DEFAULT_RULES, buyingPaused: true }, ctx()))).toContain("kill_switch_off");
+    expect(failed(evaluate(cand(), port(), DEFAULT_RULES, ctx({ inPilot: false })))).toContain("pilot_dates");
+  });
+  it("runs all checks even after the first failure", () => {
+    const r = evaluate(cand({ score: 0.1, qty: 0 }), port({ held: new Set(["ABCD"]) }), DEFAULT_RULES, ctx({ halted: true, killSwitch: true }));
+    expect(failed(r).length).toBeGreaterThanOrEqual(4);
+    expect(r.checks.length).toBeGreaterThanOrEqual(10);
   });
 });
 
-describe("cash", () => {
-  it("never spends into the cash reserve", () => {
-    const s = sizePosition({ cfg, adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 12_000, heldNotional: 0 });
-    expect(s.notional).toBeLessThanOrEqual(2_000);
+describe("buy window (New York)", () => {
+  const at = (iso: string) => new Date(iso);
+  it("09:35 in, 09:34 out, 14:59 in, 15:00 out", () => {
+    expect(inBuyWindow(at("2026-12-15T14:35:00Z"), CAL)).toBe(true); // 09:35 EST
+    expect(inBuyWindow(at("2026-12-15T14:34:00Z"), CAL)).toBe(false);
+    expect(inBuyWindow(at("2026-12-15T19:59:00Z"), CAL)).toBe(true); // 14:59
+    expect(inBuyWindow(at("2026-12-15T20:00:00Z"), CAL)).toBe(false); // 15:00
   });
-  it("buys nothing when cash is at or below the reserve", () => {
-    const s = sizePosition({ cfg, adjConfidence: 1, trust: 1, price: 10, equity: 100_000, cash: 10_000, heldNotional: 0 });
-    expect(s.qty).toBe(0);
+  it("closed on a non-market day", () => {
+    expect(inBuyWindow(at("2026-12-19T16:00:00Z"), CAL)).toBe(false);
   });
-  it("rejects a candidate when buying power is exhausted", () => {
-    const r = evaluateCandidate({ ...base, account: { ...base.account, cash: 9_000, buyingPower: 9_000 } });
-    expect(r.ok).toBe(false);
-  });
-});
-
-describe("3-trading-day exit", () => {
-  // Fri 18 Dec 2026 entry; Mon 21, Tue 22 follow. Dec = EST (UTC-5).
-  const days: CalendarDay[] = [
-    { date: "2026-12-17", open: "09:30", close: "16:00" },
-    { date: "2026-12-18", open: "09:30", close: "16:00" },
-    { date: "2026-12-21", open: "09:30", close: "16:00" },
-    { date: "2026-12-22", open: "09:30", close: "16:00" },
-  ];
-  it("converts ET to UTC", () => {
-    expect(etToDate("2026-12-18", "16:00").toISOString()).toBe("2026-12-18T21:00:00.000Z");
-    expect(etToDate("2026-07-01", "16:00").toISOString()).toBe("2026-07-01T20:00:00.000Z");
-  });
-  it("counts the entry day as day 1 and skips the weekend", () => {
-    const by = computeExitBy("2026-12-18", days, 3);
-    expect(by.toISOString()).toBe("2026-12-22T20:45:00.000Z"); // 15 min before the 3rd session's close
-  });
-  it("never allows more than 3 trading days", () => {
-    const by = computeExitBy("2026-12-17", days, 9);
-    expect(by.toISOString()).toBe("2026-12-21T20:45:00.000Z");
-  });
-  it("uses early-close days", () => {
-    const early: CalendarDay[] = [{ date: "2026-12-24", open: "09:30", close: "13:00" }];
-    expect(computeExitBy("2026-12-24", early, 1).toISOString()).toBe("2026-12-24T17:45:00.000Z");
-  });
-  it("triggers the forced exit shortly before the deadline", () => {
-    const by = new Date("2026-12-22T20:45:00Z");
-    expect(isExitDue(by, new Date("2026-12-22T20:00:00Z"))).toBe(false);
-    expect(isExitDue(by, new Date("2026-12-22T20:20:00Z"))).toBe(true);
-    expect(isExitDue(by, new Date("2026-12-23T14:30:00Z"))).toBe(true); // missed: exit immediately
-  });
-  it("throws if the calendar is too short", () => {
-    expect(() => computeExitBy("2026-12-22", days, 3)).toThrow();
+  it("early close shortens the window", () => {
+    const early = [{ date: "2026-12-24", open: "09:30", close: "13:00" }];
+    expect(inBuyWindow(at("2026-12-24T17:30:00Z"), early)).toBe(false); // 12:30 > 13:00-60min
+    expect(inBuyWindow(at("2026-12-24T16:30:00Z"), early)).toBe(true); // 11:30
   });
 });
 
-describe("entry window and brake", () => {
-  const open = new Date("2026-12-14T14:30:00Z");
-  const close = new Date("2026-12-14T21:00:00Z");
-  it("blocks the first 10 minutes", () => {
-    expect(entryWindow(new Date("2026-12-14T14:39:00Z"), open, close).ok).toBe(false);
-    expect(entryWindow(new Date("2026-12-14T14:41:00Z"), open, close).ok).toBe(true);
+describe("sell-by deadline", () => {
+  it("buy day is day 1; sell 15:45 NY on trading day 3", () => {
+    const t = sellByInstant("2026-12-14", CAL, "2026-12-31"); // Mon -> Wed
+    expect(t.toISOString()).toBe("2026-12-16T20:45:00.000Z");
   });
-  it("blocks when closed and near the close", () => {
-    expect(entryWindow(new Date("2026-12-14T13:00:00Z"), open, close).ok).toBe(false);
-    expect(entryWindow(new Date("2026-12-14T20:30:00Z"), open, close).ok).toBe(false);
+  it("skips weekends", () => {
+    const t = sellByInstant("2026-12-17", CAL.concat([{ date: "2026-12-23", open: "09:30", close: "16:00" }]), "2026-12-31"); // Thu, Fri, Mon
+    expect(t.toISOString()).toBe("2026-12-21T20:45:00.000Z");
   });
-  it("trips the brake at -2% on the day", () => {
-    expect(brakeTripped(98_000, 100_000, 2)).toBe(true);
-    expect(brakeTripped(98_500, 100_000, 2)).toBe(false);
+  it("pilot end wins when sooner", () => {
+    expect(sellByInstant("2026-12-17", CAL, "2026-12-18").toISOString()).toBe("2026-12-18T20:45:00.000Z");
   });
-  it("rejects new buys while braked", () => {
-    const r = evaluateCandidate({ ...base, account: { ...base.account, equity: 97_000, lastEquity: 100_000 } });
-    expect(r.ok === false && r.code).toBe("brake");
-  });
-});
-
-describe("candidate rules", () => {
-  it("accepts a clean candidate and sizes it", () => {
-    const r = evaluateCandidate(base);
-    expect(r.ok).toBe(true);
-    if (r.ok) expect(r.sized.pct).toBeLessThanOrEqual(6);
-  });
-  const cases: [string, Partial<EvalInput>, string][] = [
-    ["bearish (long-only)", { direction: "bearish" }, "not_long"],
-    ["no URL", { newsUrl: null }, "no_url"],
-    ["bad ticker", { ticker: "bad!" }, "bad_ticker"],
-    ["low confidence", { confidence: 0.6 }, "low_confidence"],
-    ["priced in", { alreadyPricedIn: true }, "priced_in"],
-    ["penny price", { price: 4.5, priceAtNews: 4.5 }, "penny"],
-    ["price exactly $5", { price: 5, priceAtNews: 5 }, "penny"],
-    ["illiquid", { avgVolume: 10_000 }, "illiquid"],
-    ["moved >4%", { price: 53, priceAtNews: 50 }, "moved"],
-    ["no corroboration", { corroborations: 0 }, "no_corroboration"],
-    ["already held", { hasOpenTrade: true }, "already_held"],
-    ["max entries", { entriesToday: 5 }, "max_entries"],
-    ["weak reason", { reason: "good stock" }, "weak_reason"],
-    ["not listed (OTC)", { asset: { ...base.asset!, exchange: "OTC" } }, "not_listed"],
-    ["warrant", { asset: { ...base.asset!, name: "Acme Corp Warrant" } }, "not_common"],
-    ["excluded ticker", { cfg: { ...cfg, excluded_tickers: ["ACME"] } }, "excluded"],
-    ["paused", { cfg: { ...cfg, trading_paused: true } }, "paused"],
-    ["low trust source", { trust: 0.3 }, "low_trust"],
-    ["outside window", { window: { ok: false, reason: "market closed" } }, "window"],
-  ];
-  for (const [name, patch, code] of cases) {
-    it(`rejects: ${name}`, () => {
-      const r = evaluateCandidate({ ...base, ...patch });
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.code).toBe(code);
-    });
-  }
-  it("filings do not need a second source", () => {
-    expect(evaluateCandidate({ ...base, isFiling: true, corroborations: 0 }).ok).toBe(true);
+  it("early close sells close minus 15 min", () => {
+    const cal = [{ date: "2026-12-23", open: "09:30", close: "16:00" }, { date: "2026-12-24", open: "09:30", close: "13:00" }, { date: "2026-12-28", open: "09:30", close: "16:00" }];
+    expect(sellByInstant("2026-12-23", cal, "2027-01-30").toISOString()).toBe("2026-12-28T20:45:00.000Z");
+    const cal2 = [{ date: "2026-12-22", open: "09:30", close: "16:00" }, { date: "2026-12-23", open: "09:30", close: "16:00" }, { date: "2026-12-24", open: "09:30", close: "13:00" }];
+    expect(sellByInstant("2026-12-22", cal2, "2027-01-30").toISOString()).toBe("2026-12-24T17:45:00.000Z"); // 12:45 EST
   });
 });
 
-describe("sender verification", () => {
-  const K = "squad_1@pg27.mesaschool.co";
-  it("accepts matching From with dkim=pass", () => {
-    expect(isVerifiedSender(`Karthik <${K}>`, "mx.google.com; dkim=pass header.i=@x", K)).toBe(true);
+describe("exit signals", () => {
+  const view = (price: string, o = {}) => ({ symbol: "A", qty: 10, avgEntry: D(100), price: D(price), sellBy: new Date("2026-12-16T20:45:00Z"), hasNegativeNews: false, ...o });
+  const now = new Date("2026-12-15T16:00:00Z");
+  const far = new Date("2027-01-01T00:00:00Z");
+  it("-3% stop and +6% target are inclusive", () => {
+    expect(exitSignal(view("97"), DEFAULT_RULES, now, far)).toBe("stop_breach");
+    expect(exitSignal(view("97.01"), DEFAULT_RULES, now, far)).toBeNull();
+    expect(exitSignal(view("106"), DEFAULT_RULES, now, far)).toBe("target");
+    expect(exitSignal(view("105.99"), DEFAULT_RULES, now, far)).toBeNull();
   });
-  it("accepts spf=pass", () => {
-    expect(isVerifiedSender(K, "mx.google.com; spf=pass smtp.mailfrom=x", K)).toBe(true);
-  });
-  it("rejects a spoofed From with failing auth", () => {
-    expect(isVerifiedSender(K, "mx.google.com; dkim=fail; spf=fail", K)).toBe(false);
-  });
-  it("rejects a different address even with passing auth", () => {
-    expect(isVerifiedSender("evil@x.com", "dkim=pass", K)).toBe(false);
-  });
-  it("rejects look-alike addresses and missing headers", () => {
-    expect(isVerifiedSender("squad_1@pg27.mesaschool.co.evil.com", "dkim=pass", K)).toBe(false);
-    expect(isVerifiedSender(K, undefined, K)).toBe(false);
+  it("sell-by, pilot end and negative news", () => {
+    expect(exitSignal(view("100"), DEFAULT_RULES, new Date("2026-12-16T20:45:00Z"), far)).toBe("sell_by");
+    expect(exitSignal(view("100"), DEFAULT_RULES, now, now)).toBe("pilot_end");
+    expect(exitSignal(view("100", { hasNegativeNews: true }), DEFAULT_RULES, now, far)).toBe("negative_news");
   });
 });
 
-describe("helpers", () => {
-  it("trust moves with excess return and stays within 0.2-1.5", () => {
-    expect(updateTrust(1, 5)).toBeGreaterThan(1);
-    expect(updateTrust(1, -5)).toBeLessThan(1);
-    let t = 1;
-    for (let k = 0; k < 100; k++) t = updateTrust(t, -50);
-    expect(t).toBeGreaterThanOrEqual(0.2);
-    for (let k = 0; k < 100; k++) t = updateTrust(t, 50);
-    expect(t).toBeLessThanOrEqual(1.5);
+describe("scoring and sizing", () => {
+  it("confirmation curve", () => {
+    expect(confirmation(-0.01)).toBe(0);
+    expect(confirmation(0)).toBe(0.5);
+    expect(confirmation(0.01)).toBeCloseTo(0.75);
+    expect(confirmation(0.02)).toBe(1);
+    expect(confirmation(0.05)).toBe(1);
   });
-  it("headline similarity and URL normalisation", () => {
-    expect(headlineSimilarity("Acme raises full-year guidance", "Acme raises full year guidance")).toBeGreaterThan(0.7);
-    expect(headlineSimilarity("Acme raises guidance", "Beta wins contract")).toBeLessThan(0.2);
-    expect(normalizeUrl("https://a.com/x/?utm_source=t&id=1#f")).toBe("https://a.com/x?id=1");
+  it("score formula and exact 0.65 boundary", () => {
+    expect(score(1, 0.5, 0.02)).toBeCloseTo(0.5 + 0.1 + 0.3);
+    expect(score(0.6, 0.5, 0.0)).toBeCloseTo(0.3 + 0.1 + 0.15); // 0.55
+  });
+  it("size is 5% at threshold, 10% at 1.0", () => {
+    expect(targetPct(0.65)).toBeCloseTo(0.05);
+    expect(targetPct(1)).toBeCloseTo(0.1);
+  });
+  it("whole shares, limited by cap, cash floor, and zero qty means skip", () => {
+    const base = { score: 1, price: D(50), equity: D(100000), cash: D(100000), existing: D(0), rules: DEFAULT_RULES };
+    expect(sizeShares(base)).toBe(200);
+    expect(sizeShares({ ...base, existing: D(9000) })).toBe(20); // room $1000
+    expect(sizeShares({ ...base, cash: D(10100) })).toBe(2); // $100 above floor
+    expect(sizeShares({ ...base, cash: D(10000) })).toBe(0);
+    expect(sizeShares({ ...base, price: D(1e7) })).toBe(0);
+  });
+  it("gap-up guard", () => {
+    expect(tooExtended(D("105.01"), D(100))).toBe(true);
+    expect(tooExtended(D("105"), D(100))).toBe(false);
+  });
+});
+
+describe("learning", () => {
+  it("+/-0.05, clamped 0.10..0.90", () => {
+    expect(nextTrust(0.5, true)).toBeCloseTo(0.55);
+    expect(nextTrust(0.5, false)).toBeCloseTo(0.45);
+    expect(nextTrust(0.9, true)).toBe(0.9);
+    expect(nextTrust(0.1, false)).toBe(0.1);
+  });
+});
+
+describe("policy emails", () => {
+  const mail = (o = {}) => ({ messageId: "m1", from: "Boss <boss@x.co>", subject: "rules", text: "SET maxStockPct=0.08", receivedAt: new Date(), dkim: { pass: true, domain: "x.co" }, ...o });
+  it("accepts only the exact sender with aligned DKIM", () => {
+    expect(verifySender(mail(), "boss@x.co").ok).toBe(true);
+    expect(verifySender(mail({ from: "boss@x.co.evil.com" }), "boss@x.co").ok).toBe(false);
+    expect(verifySender(mail({ dkim: { pass: false, domain: "x.co" } }), "boss@x.co").ok).toBe(false);
+    expect(verifySender(mail({ dkim: { pass: true, domain: "evil.com" } }), "boss@x.co").ok).toBe(false);
+    expect(verifySender(mail({ dkim: { pass: true, domain: null } }), "boss@x.co").ok).toBe(false);
+    expect(verifySender(mail(), "").ok).toBe(false);
+  });
+  it("fixed-code parser enforces bounds that are only as strict or stricter", () => {
+    expect(parsePolicy("SET maxStockPct=0.08\nSTOP_BUYING")).toMatchObject({ ok: true, changes: { maxStockPct: 0.08, buyingPaused: true } });
+    expect(parsePolicy("SET maxStockPct=0.2").ok).toBe(false); // looser than 10%
+    expect(parsePolicy("SET cashFloorPct=0.05").ok).toBe(false);
+    expect(parsePolicy("SET scoreThreshold=0.5").ok).toBe(false);
+    expect(parsePolicy("SET stopPct=0.1").ok).toBe(false);
+    expect(parsePolicy("SET liveTrading=1").ok).toBe(false);
+    expect(parsePolicy("please buy TSLA now").ok).toBe(false);
+    expect(parsePolicy("SET maxStockPct=0.05\nSET stopPct=0.5").ok).toBe(false); // all or nothing
   });
 });

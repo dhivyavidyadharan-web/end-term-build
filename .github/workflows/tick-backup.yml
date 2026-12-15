@@ -1,0 +1,12 @@
+name: tick-backup
+on:
+  schedule:
+    - cron: "*/5 * * * 1-5"
+  workflow_dispatch: {}
+concurrency: { group: tick-backup, cancel-in-progress: false }
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call tick (backup trigger; cron-job.org is primary)
+        run: curl --fail-with-body -sS -m 30 -X POST -H "Authorization: Bearer ${{ secrets.TICK_SECRET }}" "${{ secrets.APP_URL }}/api/tick"
