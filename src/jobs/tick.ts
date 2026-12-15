@@ -72,7 +72,7 @@ export async function runTick(deps: Deps, model = "unknown"): Promise<TickSummar
       /* keep what we had */
     }
     // (4) news
-    if (Date.now() < deadline && startupOk) await phase("news", () => ingestNews(deps));
+    if (Date.now() < deadline && startupOk) await phase("news", () => ingestNews(deps, Math.min(deadline, Date.now() + 28_000)));
     // (5) AI
     if (Date.now() < deadline) {
       await phase("ai", () => analyseNews({ ai: deps.ai, store: deps.store, now: deps.now, model }, (s) => deps.store.getTrust(s), deadline));
