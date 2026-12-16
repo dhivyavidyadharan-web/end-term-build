@@ -43,10 +43,11 @@ export interface OrderRequest {
   symbol: string;
   qty: number;
   side: "buy" | "sell";
-  type: "market" | "stop";
+  type: "market" | "stop" | "limit";
   timeInForce: "day" | "gtc";
   clientOrderId: string;
   stopPrice?: Decimal;
+  limitPrice?: Decimal;
 }
 
 export interface Broker {

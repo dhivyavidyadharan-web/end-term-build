@@ -104,6 +104,10 @@ export class AlpacaBroker implements Broker {
       client_order_id: r.clientOrderId,
     };
     if (r.type === "stop" && r.stopPrice) body.stop_price = r.stopPrice.toDecimalPlaces(2, Decimal.ROUND_DOWN).toFixed(2);
+    if (r.type === "limit") {
+      if (!r.limitPrice) throw new BrokerError(0, "limit order needs a limit price");
+      body.limit_price = r.limitPrice.toDecimalPlaces(2, Decimal.ROUND_DOWN).toFixed(2);
+    }
     return this.mapOrder(await this.req("trade", "/v2/orders", { method: "POST", body }));
   }
   async cancelOrder(id: string): Promise<void> {
