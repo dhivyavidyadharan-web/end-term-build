@@ -125,8 +125,11 @@ describe("scoring and sizing", () => {
     expect(confirmation(0.05)).toBe(1);
   });
   it("score formula and exact 0.65 boundary", () => {
-    expect(score(1, 0.5, 0.02)).toBeCloseTo(0.5 + 0.1 + 0.3);
-    expect(score(0.6, 0.5, 0.0)).toBeCloseTo(0.3 + 0.1 + 0.15); // 0.55
+    expect(score(1, 0.5, 0.02)).toBeCloseTo(0.6 + 0.1 + 0.2);
+    expect(score(0.6, 0.5, 0.0)).toBeCloseTo(0.36 + 0.1 + 0.1); // 0.56
+    // exact boundary: strength 0.75, default trust, flat price = 0.65 passes; 0.74 does not
+    expect(score(0.75, 0.5, 0)).toBe(0.65);
+    expect(score(0.74, 0.5, 0)).toBeLessThan(0.65);
   });
   it("size is 5% at threshold, 10% at 1.0", () => {
     expect(targetPct(0.65)).toBeCloseTo(0.05);

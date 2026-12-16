@@ -43,9 +43,9 @@ export const TIMING = {
 };
 
 export const SCORING = {
-  wStrength: 0.5,
+  wStrength: 0.6, // was 0.5 / 0.2 / 0.3: with 0.5 the news alone could never reach 0.65 (max 0.60)
   wTrust: 0.2,
-  wConfirm: 0.3,
+  wConfirm: 0.2,
   minSizePct: 0.05,
   maxSizePct: 0.1,
   maxGapUpPct: 0.05, // skip if already >5% above previous close
