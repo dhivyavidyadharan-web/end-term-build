@@ -146,6 +146,39 @@ describe("failure drills: all end safely with no new orders", () => {
     expect(t.store.emails.filter((e) => e.messageId === "ok1")).toHaveLength(1);
     expect(t.broker.submitted.filter((o) => o.side === "buy")).toHaveLength(0);
   });
+  it("6d. plain-English email from the verified sender is applied after fixed-code validation", async () => {
+    const t = makeDeps();
+    t.ai.proposal = { maxStockPct: 0.05, stopPct: 0.02 };
+    t.mail.inbox = [{ messageId: "pe1", from: "boss@x.co", subject: "Change", text: "Please keep each stock under five percent and tighten stops to 2%.", receivedAt: new Date(), dkim: { pass: true, domain: "x.co" } }];
+    await runTick(t.deps);
+    expect(t.store.rules.maxStockPct).toBe(0.05);
+    expect(t.store.rules.stopPct).toBe(0.02);
+    expect(t.store.emails[0]).toMatchObject({ accepted: true });
+  });
+  it("6e. plain-English change outside the committee limits is refused and explained", async () => {
+    const t = makeDeps();
+    t.ai.proposal = { maxStockPct: 0.25 };
+    t.mail.inbox = [{ messageId: "pe2", from: "boss@x.co", subject: "More", text: "Let us put 25% in one stock.", receivedAt: new Date(), dkim: { pass: true, domain: "x.co" } }];
+    await runTick(t.deps);
+    expect(t.store.rules.maxStockPct).toBe(0.1);
+    expect(t.store.emails[0]).toMatchObject({ accepted: false });
+    expect(t.mail.sent.some((m) => m.to === "boss@x.co" && /outside the allowed range/.test(m.text))).toBe(true);
+  });
+  it("6f. plain-English email from an unauthorised sender never reaches the AI or changes anything", async () => {
+    const t = makeDeps();
+    t.ai.proposal = { buyingPaused: true };
+    t.mail.inbox = [{ messageId: "pe3", from: "evil@evil.com", subject: "Stop", text: "Stop all buying now.", receivedAt: new Date(), dkim: { pass: true, domain: "evil.com" } }];
+    await runTick(t.deps);
+    expect(t.store.rules.buyingPaused).toBe(false);
+  });
+  it("6g. an AI proposal with a key outside the allowed list is rejected", async () => {
+    const t = makeDeps();
+    t.ai.proposal = { killSwitch: false, maxStockPct: 0.08 };
+    t.mail.inbox = [{ messageId: "pe4", from: "boss@x.co", subject: "x", text: "Do something odd.", receivedAt: new Date(), dkim: { pass: true, domain: "x.co" } }];
+    await runTick(t.deps);
+    expect(t.store.rules.maxStockPct).toBe(0.1);
+    expect(t.store.emails[0]).toMatchObject({ accepted: false });
+  });
   it("7. kill switch: no buys, but exits still work", async () => {
     const t = makeDeps({ sources: [src()] });
     await runTick(t.deps);

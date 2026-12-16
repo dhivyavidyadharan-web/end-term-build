@@ -37,6 +37,29 @@ export function parsePolicy(body: string): Parsed {
   return { ok: true, changes, summary };
 }
 
+/** Fixed-code check of an AI-proposed change: same keys, same hard bounds as the SET command. */
+export function validateProposal(proposal: Record<string, unknown>): Parsed {
+  const changes: Partial<Rules> = {};
+  const summary: string[] = [];
+  for (const [k, v] of Object.entries(proposal)) {
+    if (k === "buyingPaused") {
+      if (typeof v !== "boolean") return { ok: false, reason: "buyingPaused must be true or false" };
+      changes.buyingPaused = v;
+      summary.push(`buyingPaused = ${v}`);
+      continue;
+    }
+    const key = KEYS.find((x) => x === k);
+    if (!key) return { ok: false, reason: `key not allowed: ${k.slice(0, 30)}` };
+    if (typeof v !== "number" || !Number.isFinite(v)) return { ok: false, reason: `${key} is not a number` };
+    const b = RULE_BOUNDS[key];
+    if (v < b.min || v > b.max) return { ok: false, reason: `${key}=${v} is outside the allowed range ${b.min}..${b.max} (the committee limits)` };
+    changes[key] = v;
+    summary.push(`${key} = ${v}`);
+  }
+  if (summary.length === 0) return { ok: false, reason: "no recognised rule change in the email" };
+  return { ok: true, changes, summary };
+}
+
 function addressOf(from: string): string {
   const m = /<([^>]+)>/.exec(from);
   return (m ? m[1] : from).trim().toLowerCase();
@@ -67,16 +90,25 @@ export async function processPolicyEmails(deps: Deps): Promise<{ seen: number; a
       await deps.store.savePolicyEmail({ messageId: m.messageId, from: m.from, subject: m.subject, body: m.text.slice(0, 4000), accepted: false, reason: v.reason, changes: null });
       continue; // logged and ignored, no reply
     }
-    const parsed = parsePolicy(m.text);
+    let parsed = parsePolicy(m.text);
+    let viaAi = false;
+    if (!parsed.ok && parsed.reason === "no valid command lines" && deps.ai.interpretPolicy) {
+      // Plain-English email from the verified sender: the AI only proposes; fixed code validates and applies.
+      const r = await deps.ai.interpretPolicy(`${m.subject}\n${m.text}`);
+      if (r.proposal) {
+        parsed = validateProposal(r.proposal);
+        viaAi = parsed.ok || parsed.reason !== "no recognised rule change in the email";
+      }
+    }
     if (!parsed.ok) {
       await deps.store.savePolicyEmail({ messageId: m.messageId, from: m.from, subject: m.subject, body: m.text.slice(0, 4000), accepted: false, reason: parsed.reason, changes: null });
-      await deps.mail.send(deps.env.policySender, "Re: " + m.subject, `No rule was changed: ${parsed.reason}.\nAllowed lines: SET key=value (${KEYS.join(", ")}), STOP_BUYING, RESUME_BUYING.`).catch(() => undefined);
+      await deps.mail.send(deps.env.policySender, "Re: " + m.subject, `No rule was changed: ${parsed.reason}.\nYou can write it in plain English, or use: SET key=value (${KEYS.join(", ")}), STOP_BUYING, RESUME_BUYING. Values are fractions (0.05 = 5%).`).catch(() => undefined);
       continue;
     }
     const cur = await deps.store.getRules();
     const next: Rules = { ...DEFAULT_RULES, ...cur, ...parsed.changes };
     await deps.store.setRules(next, `email:${m.messageId}`);
-    await deps.store.savePolicyEmail({ messageId: m.messageId, from: m.from, subject: m.subject, body: m.text.slice(0, 4000), accepted: true, reason: "applied", changes: parsed.summary.join("; ") });
+    await deps.store.savePolicyEmail({ messageId: m.messageId, from: m.from, subject: m.subject, body: m.text.slice(0, 4000), accepted: true, reason: viaAi ? "applied (plain-English, validated by fixed code)" : "applied", changes: parsed.summary.join("; ") });
     out.applied++;
     await deps.mail.send(deps.env.policySender, "Re: " + m.subject, `Applied:\n${parsed.summary.join("\n")}`).catch(() => undefined);
   }

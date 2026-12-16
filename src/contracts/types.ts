@@ -102,6 +102,8 @@ export interface AiUsage {
 }
 export interface AiReader {
   read(item: NewsItem): Promise<{ verdict: AiVerdict | null; usage: AiUsage; error?: string; rateLimited?: boolean }>;
+  /** Turns a plain-English rule-change email into a PROPOSED structured change. Fixed code validates it. */
+  interpretPolicy?(text: string): Promise<{ proposal: Record<string, unknown> | null; error?: string }>;
 }
 
 // ----- mail -----
@@ -205,7 +207,7 @@ export interface Store {
   policyEmailSeen(messageId: string): Promise<boolean>;
   savePolicyEmail(e: { messageId: string; from: string; subject: string; body: string; accepted: boolean; reason: string; changes: string | null }): Promise<void>;
   // reporting
-  reportData(sinceIso: string): Promise<{ trades: TradeRow[]; skips: number; aiCalls: number; errors: number }>;
+  reportData(sinceIso: string): Promise<{ trades: TradeRow[]; skips: number; aiCalls: number; errors: number; skipReasons: { reason: string; n: number }[]; headlines: Record<number, string>; nearMisses: { ticker: string; score: number; headline: string }[] }>;
   isHealthy(): Promise<boolean>;
   lastTickAt(): Promise<Date | null>;
 }

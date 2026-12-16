@@ -136,7 +136,7 @@ export class MemStore implements Store {
   async saveReport(d: string) { this.reports.add(d); }
   async policyEmailSeen(id: string) { return this.emails.some((e) => e.messageId === id); }
   async savePolicyEmail(e: { messageId: string; accepted: boolean; reason: string }) { this.emails.push(e); }
-  async reportData() { return { trades: this.trades, skips: this.decisions.filter((d) => d.action === "skip").length, aiCalls: this.aiCalls.length, errors: 0 }; }
+  async reportData() { return { trades: this.trades, skips: this.decisions.filter((d) => d.action === "skip").length, aiCalls: this.aiCalls.length, errors: 0, skipReasons: [], headlines: {}, nearMisses: [] }; }
   async isHealthy() { return !this.down; }
   async lastTickAt() { return null; }
 }
@@ -145,6 +145,8 @@ export class FakeAi implements AiReader {
   calls = 0;
   verdictFor: (it: NewsItem) => AiVerdict | null = (it) => ({ isNews: true, ticker: it.ticker!, sentiment: "positive", strength: 0.9, reason: "good" });
   broken = false;
+  proposal: Record<string, unknown> | null = null; // what the fake "reads" from a plain-English policy email
+  async interpretPolicy() { return { proposal: this.proposal }; }
   async read(it: NewsItem) {
     this.calls++;
     const usage: AiUsage = { model: "fake", inputTokens: 1, outputTokens: 1, latencyMs: 1, costUsd: null };

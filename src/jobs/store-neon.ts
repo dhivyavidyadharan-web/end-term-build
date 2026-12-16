@@ -183,7 +183,12 @@ export class NeonStore implements Store {
     const skips = Number((await this.q`SELECT count(*)::int n FROM decisions WHERE action = 'skip' AND created_at >= ${sinceIso}`)[0].n);
     const aiCalls = Number((await this.q`SELECT count(*)::int n FROM ai_calls WHERE created_at >= ${sinceIso}`)[0].n);
     const errors = Number((await this.q`SELECT count(*)::int n FROM job_runs WHERE ok = false AND at >= ${sinceIso}`)[0].n);
-    return { trades, skips, aiCalls, errors };
+    const skipReasons = (await this.q`SELECT coalesce(skip_reason, 'unknown') AS reason, count(*)::int AS n FROM news_items WHERE created_at >= ${sinceIso} AND status IN ('skipped','neutral','negative') GROUP BY 1 ORDER BY n DESC LIMIT 8`).map((r: { reason: string; n: number }) => ({ reason: String(r.reason), n: Number(r.n) }));
+    const ids = trades.map((t) => t.newsId).filter((x): x is number => x !== null);
+    const headlines: Record<number, string> = {};
+    if (ids.length) for (const r of await this.q`SELECT id, headline FROM news_items WHERE id = ANY(${ids})`) headlines[Number(r.id)] = String(r.headline);
+    const nearMisses = (await this.q`SELECT d.ticker, d.score, n.headline FROM decisions d JOIN news_items n ON n.id = d.news_id WHERE d.action = 'skip' AND d.score IS NOT NULL AND d.created_at >= ${sinceIso} ORDER BY d.score DESC LIMIT 3`).map((r: { ticker: string; score: string; headline: string }) => ({ ticker: String(r.ticker), score: Number(r.score), headline: String(r.headline) }));
+    return { trades, skips, aiCalls, errors, skipReasons, headlines, nearMisses };
   }
   async isHealthy() {
     await this.q`SELECT 1`;

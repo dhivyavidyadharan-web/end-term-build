@@ -65,4 +65,6 @@ export const TICK = { lockSeconds: 90, maxDurationSec: 60 };
 export const DEFAULT_PILOT = { start: "2026-12-14", end: "2026-12-18" };
 
 /** Pricing in USD per 1M tokens, or null when unknown (stored as null, never guessed). */
-export const AI_PRICING: { inputPerM: number | null; outputPerM: number | null } = { inputPerM: null, outputPerM: null };
+export const AI_PRICING: { inputPerM: number | null; outputPerM: number | null } = { inputPerM: 0.3, outputPerM: 2.5 };
+// Source: published list price for Gemini 3.5 Flash-Lite (paid tier), as reported by several price trackers.
+// Check ai.google.dev/pricing. Costs shown on the dashboard are ESTIMATES at list price; free-tier use may bill $0.

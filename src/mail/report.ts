@@ -16,6 +16,27 @@ const usd = (v: { toFixed(n: number): string } | null) => {
 
 interface Tile { label: string; value: string }
 
+/** Plain-words version of the stored skip reasons. */
+function plainReason(r: string): string {
+  const map: [RegExp, string][] = [
+    [/score_threshold/, "score below the 0.65 bar"],
+    [/price_fresh/, "no recent price to trade on"],
+    [/above previous close|5%/, "already up more than 5% (chasing)"],
+    [/AI: neutral/, "AI judged it neutral"],
+    [/AI: negative/, "AI judged it negative"],
+    [/AI: not news/, "AI judged it not real news"],
+    [/no ticker/, "no stock named"],
+    [/not an active tradable/, "not tradable at Alpaca"],
+    [/under \$5/, "price under $5"],
+    [/common stock/, "not a NYSE/Nasdaq common stock"],
+    [/8-K/, "SEC filing type not followed"],
+    [/duplicate|dedupe/i, "duplicate story"],
+    [/stale|old/i, "news too old"],
+  ];
+  for (const [re, text] of map) if (re.test(r)) return text;
+  return r.slice(0, 50);
+}
+
 /** Phase 8: daily report at 13:30 UTC, once per date. A failure here never affects trading. */
 export async function maybeSendReport(deps: Deps): Promise<boolean> {
   const now = deps.now();
@@ -44,8 +65,13 @@ export async function maybeSendReport(deps: Deps): Promise<boolean> {
     lines.push(`Portfolio: ${equityStr} (${changeStr} vs $100,000). Last session: ${sessionPct.toFixed(2)}%.`);
   } else lines.push("Portfolio value: unknown (broker unreachable).");
   lines.push(`Trades opened: ${opened.length}. Trades closed: ${closed.length}. Open now: ${open.length}. Ideas skipped by rules: ${data.skips}. AI calls used: ${data.aiCalls}. Failed job runs: ${data.errors}.`);
-  for (const t of data.trades) lines.push(`- ${t.symbol} x${t.qty} @ ${t.entryPrice}${t.exitPrice ? ` -> ${t.exitPrice} (${t.exitReason}, pnl ${D(t.pnl ?? 0).toFixed(2)})` : " (open)"}`);
-  if (data.trades.length === 0) lines.push("No trades: nothing met every rule.");
+  for (const t of data.trades) {
+    const why = t.newsId !== null ? data.headlines[t.newsId] : undefined;
+    lines.push(`- ${t.symbol} x${t.qty} @ ${t.entryPrice}${t.exitPrice ? ` -> ${t.exitPrice} (${t.exitReason}, pnl ${D(t.pnl ?? 0).toFixed(2)})` : " (open)"}${why ? ` | why: ${why.slice(0, 120)}` : ""}`);
+  }
+  if (data.trades.length === 0) lines.push("No trades: nothing met every rule, so the system stayed in cash.");
+  if (data.skipReasons.length) lines.push("Why ideas were not traded: " + data.skipReasons.map((r) => `${plainReason(r.reason)} (${r.n})`).join("; ") + ".");
+  for (const m of data.nearMisses) lines.push(`- closest idea: ${m.ticker} scored ${m.score.toFixed(2)} (needs 0.65): ${m.headline.slice(0, 100)}`);
   lines.push(`Dashboard: ${DASHBOARD_URL}`);
   const body = lines.join("\n");
 
@@ -67,10 +93,17 @@ export async function maybeSendReport(deps: Deps): Promise<boolean> {
     ? data.trades
         .map((t) => {
           const pnl = t.pnl === null || t.pnl === undefined ? null : Number(D(t.pnl).toFixed(2));
-          return `<tr><td style="padding:8px 10px;color:${ink};font-weight:600">${esc(t.symbol)}</td><td style="padding:8px 10px;color:${ink}">${esc(t.qty)}</td><td style="padding:8px 10px;color:${ink}">${esc(t.entryPrice)}</td><td style="padding:8px 10px;color:${ink}">${t.exitPrice ? esc(t.exitPrice) : "open"}</td><td style="padding:8px 10px;color:${mute}">${esc(t.exitReason ?? "-")}</td><td style="padding:8px 10px;font-weight:600;color:${colour(pnl)}">${pnl === null ? "open" : esc(usd(D(pnl)))}</td></tr>`;
+          const why = t.newsId !== null ? data.headlines[t.newsId] : undefined;
+          return `<tr><td style="padding:8px 10px;color:${ink};font-weight:600">${esc(t.symbol)}${why ? `<div style="color:${mute};font-weight:400;font-size:11px;margin-top:2px;max-width:170px">${esc(why.slice(0, 90))}</div>` : ""}</td><td style="padding:8px 10px;color:${ink}">${esc(t.qty)}</td><td style="padding:8px 10px;color:${ink}">${esc(t.entryPrice)}</td><td style="padding:8px 10px;color:${ink}">${t.exitPrice ? esc(t.exitPrice) : "open"}</td><td style="padding:8px 10px;color:${mute}">${esc(t.exitReason ?? "-")}</td><td style="padding:8px 10px;font-weight:600;color:${colour(pnl)}">${pnl === null ? "open" : esc(usd(D(pnl)))}</td></tr>`;
         })
         .join("")
     : `<tr><td colspan="6" style="padding:14px 10px;color:${mute}">No trades. Nothing met every rule, so the system stayed in cash.</td></tr>`;
+
+  const reasonRows = data.skipReasons.map((x) => `<tr><td style="padding:3px 0;color:${ink};font-size:13px">${esc(plainReason(x.reason))}</td><td style="padding:3px 0;color:${mute};font-size:13px;text-align:right">${x.n}</td></tr>`).join("");
+  const missRows = data.nearMisses.map((m) => `<div style="color:${mute};font-size:12px;margin-top:6px"><b style="color:${ink}">${esc(m.ticker)}</b> scored ${m.score.toFixed(2)} (needs 0.65): ${esc(m.headline.slice(0, 90))}</div>`).join("");
+  const whyBlock = reasonRows
+    ? `<tr><td style="padding:10px 6px 0"><div style="background:${card};border:1px solid #243041;border-radius:10px;padding:12px 14px"><div style="color:${mute};font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">Why ideas were not traded</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${reasonRows}</table>${missRows ? `<div style="color:${mute};font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-top:10px">Closest ideas</div>${missRows}` : ""}</div></td></tr>`
+    : "";
 
   const r = DEFAULT_RULES;
   const rules = [
@@ -101,6 +134,7 @@ export async function maybeSendReport(deps: Deps): Promise<boolean> {
   <div style="color:${mute};font-size:11px;text-transform:uppercase;letter-spacing:.06em;padding:8px 10px">Trades</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:13px"><tr style="color:${mute};font-size:11px;text-align:left"><th style="padding:4px 10px">Symbol</th><th style="padding:4px 10px">Qty</th><th style="padding:4px 10px">Entry</th><th style="padding:4px 10px">Exit</th><th style="padding:4px 10px">Why</th><th style="padding:4px 10px">P&amp;L</th></tr>${tradeRows}</table>
 </div></td></tr>
+${whyBlock}
 <tr><td style="padding:10px 6px 0"><div style="background:${card};border:1px solid #243041;border-radius:10px;padding:12px 14px">
   <div style="color:${mute};font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">Rules in force</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rules}</table>

@@ -42,7 +42,7 @@ function Candles({ offset }: { offset: number }) {
   );
 }
 
-export default function Hero({ value, change, pct, up }: { value: string; change: string; pct: string; up: boolean }) {
+export default function Hero({ value, change, pct, up, label = "Portfolio value", tag }: { value: string; change: string; pct: string; up: boolean; label?: string; tag?: string }) {
   const loopW = N * W;
   return (
     <header className="hero relative overflow-hidden rounded-2xl border border-white/10 mt-4">
@@ -59,7 +59,7 @@ export default function Hero({ value, change, pct, up }: { value: string; change
       <div className="hero-glow" aria-hidden="true" />
       <div className="relative px-5 py-8 md:px-10 md:py-12">
         <div className="inline-flex items-center gap-2 text-xs rounded-full border border-emerald-400/30 bg-emerald-400/10 text-emerald-300 px-3 py-1">
-          <span className="pulse-dot" /> LIVE · Alpaca paper account
+          <span className="pulse-dot" /> LIVE · Alpaca paper account{tag ? ` · ${tag}` : ""}
         </div>
         <h1 className="mt-4 text-3xl md:text-5xl font-bold tracking-tight">
           Anchor<span className="up">line</span>
@@ -67,7 +67,7 @@ export default function Hero({ value, change, pct, up }: { value: string; change
         <p className="muted mt-2 max-w-xl text-sm md:text-base">News-driven paper trading. The AI reads the news and proposes; fixed code makes every decision.</p>
         <div className="mt-6 flex flex-wrap items-end gap-x-8 gap-y-2">
           <div>
-            <div className="muted text-xs uppercase tracking-wide">Portfolio value</div>
+            <div className="muted text-xs uppercase tracking-wide">{label}</div>
             <div className="num font-bold text-4xl md:text-6xl">{value}</div>
           </div>
           <div className={`num text-lg md:text-2xl font-semibold pb-1 ${up ? "up" : "down"}`}>
