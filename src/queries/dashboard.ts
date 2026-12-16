@@ -55,7 +55,7 @@ export async function loadDashboard() {
     safe(sql`SELECT body, source, updated_at FROM rules WHERE id = 1`, []),
     safe(sql`SELECT day::text AS day, count(*)::int AS calls, sum(cost_usd) AS cost, count(cost_usd)::int AS priced FROM ai_calls GROUP BY day ORDER BY day DESC LIMIT 10`, []),
     safe(sql`SELECT phase, ok, detail, at FROM job_runs ORDER BY at DESC LIMIT 20`, []),
-    safe(sql`SELECT day::text AS day, sent_at FROM reports ORDER BY day DESC LIMIT 7`, []),
+    safe(sql`SELECT day::text AS day, body, sent_at FROM reports ORDER BY day DESC LIMIT 7`, []),
     safe(sql`SELECT subject, accepted, reason, changes, received_at FROM policy_emails ORDER BY received_at DESC LIMIT 10`, []),
     safe(sql`SELECT count(*)::int AS n, count(*) FILTER (WHERE pnl > 0)::int AS wins, coalesce(sum(pnl),0) AS pnl FROM trades WHERE closed_at IS NOT NULL`, [{ n: 0, wins: 0, pnl: 0 }]),
   ]);
@@ -73,7 +73,7 @@ export async function loadDashboard() {
     rulesSource: ((rules.data as any[])[0]?.source as string) ?? "default",
     aiDaily: aiDaily.data.map((r: any) => ({ day: r.day, calls: r.calls, cost: r.priced > 0 ? Number(r.cost) : null })),
     runs: runs.data.map((r: any) => ({ phase: r.phase, ok: r.ok, detail: String(r.detail ?? "").slice(0, 140), at: new Date(r.at).toISOString() })),
-    reports: reports.data.map((r: any) => r.day as string),
+    reports: reports.data.map((r: any) => ({ day: r.day as string, body: String(r.body ?? "") })),
     emails: emails.data.map((r: any) => ({ subject: r.subject, accepted: r.accepted, reason: r.reason, changes: r.changes })),
     closed: { n: Number(closed.data[0].n), wins: Number(closed.data[0].wins), pnl: Number(closed.data[0].pnl) },
   };

@@ -22,8 +22,9 @@ export async function maybeSendReport(deps: Deps): Promise<boolean> {
   for (const t of data.trades) lines.push(`- ${t.symbol} x${t.qty} @ ${t.entryPrice}${t.exitPrice ? ` -> ${t.exitPrice} (${t.exitReason}, pnl ${D(t.pnl ?? 0).toFixed(2)})` : " (open)"}`);
   if (data.trades.length === 0) lines.push("No trades: nothing met every rule.");
   const body = lines.join("\n");
-  await deps.mail.send(deps.env.reportTo, `Anchorline report ${day}`, body);
+  // Save first so the public dashboard can show it even when email is down or not set up.
   await deps.store.saveReport(day, body);
+  await deps.mail.send(deps.env.reportTo, `Anchorline report ${day}`, body);
   void nyParts;
   return true;
 }

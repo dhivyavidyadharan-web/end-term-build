@@ -146,7 +146,15 @@ export default async function Page() {
           <div className="card overflow-x-auto"><div className="muted text-xs mb-2">Recent job runs</div>
             {full && d.runs.length ? <table className="w-full"><tbody>{d.runs.map((r, i) => <tr key={i} className="border-t border-white/5"><Td>{when(r.at)}</Td><Td>{r.phase}</Td><Td c={r.ok ? "up" : "down"}>{r.ok ? "ok" : "failed"}</Td><Td><span className="muted">{r.detail}</span></Td></tr>)}</tbody></table> : <Empty what="No ticks have run yet." />}
           </div>
-          <div className="card text-sm"><span className="muted">Daily reports sent: </span>{full && d.reports.length ? d.reports.join(", ") : "none yet"}</div>
+          <div className="card text-sm">
+            <div className="muted text-xs mb-2">Daily reports (also emailed when email is set up)</div>
+            {full && d.reports.length ? d.reports.map((r) => (
+              <details key={r.day} className="py-1" open={r === d.reports[0]}>
+                <summary className="cursor-pointer">{r.day}</summary>
+                <pre className="whitespace-pre-wrap text-xs muted mt-1">{r.body}</pre>
+              </details>
+            )) : "none yet"}
+          </div>
         </Section>
 
         <Section id="family" title="Family" aud="Client families">
