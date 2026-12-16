@@ -1,15 +1,53 @@
 @import "tailwindcss";
 
 :root { color-scheme: dark; }
+html { scroll-behavior: smooth; }
 body {
-  background-color: #07090c;
-  background-image: radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1px);
-  background-size: 22px 22px;
+  background-color: #06080b;
+  background-image:
+    radial-gradient(1200px 500px at 15% -10%, rgba(61,220,132,0.10), transparent 60%),
+    radial-gradient(900px 500px at 100% 0%, rgba(80,140,255,0.10), transparent 60%),
+    radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
+  background-size: auto, auto, 22px 22px;
+  background-attachment: fixed;
   color: #e6edf3;
   font-family: ui-sans-serif, system-ui, sans-serif;
+  overflow-x: hidden;
 }
-.card { background: rgba(20,26,34,0.72); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 1rem 1.1rem; }
+.card {
+  background: linear-gradient(160deg, rgba(26,34,44,0.78), rgba(14,19,26,0.78));
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255,255,255,0.09);
+  border-radius: 14px;
+  padding: 1rem 1.1rem;
+  transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease;
+}
+.card:hover { transform: translateY(-2px); border-color: rgba(61,220,132,0.35); box-shadow: 0 8px 30px -12px rgba(61,220,132,0.35); }
 .num { font-variant-numeric: tabular-nums; }
+.stat-value { font-size: clamp(1.05rem, 4.6vw, 1.6rem); overflow-wrap: anywhere; line-height: 1.15; }
 .up { color: #3ddc84; } .down { color: #ff6b6b; } .muted { color: #8b98a5; }
-@media (prefers-reduced-motion: no-preference) { .fade { animation: fade .5s ease both; } }
-@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.hero { background: linear-gradient(135deg, #0b1218 0%, #0a0f14 60%, #0d1620 100%); }
+.hero-glow { position: absolute; width: 420px; height: 420px; right: -120px; top: -160px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(61,220,132,0.25), transparent 65%); filter: blur(10px); }
+.pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 0 rgba(61,220,132,0.7); }
+
+.tape-track { display: flex; width: max-content; }
+.section-title { display: flex; align-items: center; gap: .6rem; }
+.section-title::before { content: ""; width: 4px; height: 1.3rem; border-radius: 2px; background: linear-gradient(#3ddc84, #2f7cff); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .fade { animation: fade .6s ease both; }
+  .scroll-x { animation: scrollx 70s linear infinite; }
+  .candle { transform-box: fill-box; transform-origin: center bottom; animation: breathe 3.2s ease-in-out infinite; }
+  .pulse-dot { animation: pulse 1.8s ease-out infinite; }
+  .hero-glow { animation: drift 9s ease-in-out infinite alternate; }
+  .tape-track { animation: tape 60s linear infinite; }
+  .tape:hover .tape-track { animation-play-state: paused; }
+}
+@keyframes fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes scrollx { from { transform: translateX(0); } to { transform: translateX(-840px); } }
+@keyframes breathe { 0%,100% { transform: scaleY(1); } 50% { transform: scaleY(1.12); } }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(61,220,132,0.7); } 100% { box-shadow: 0 0 0 10px rgba(61,220,132,0); } }
+@keyframes drift { from { transform: translate(0,0); } to { transform: translate(-40px, 30px); } }
+@keyframes tape { from { transform: translateX(0); } to { transform: translateX(-50%); } }

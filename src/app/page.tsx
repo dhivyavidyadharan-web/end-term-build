@@ -1,4 +1,6 @@
 import EquityChart from "@/components/dash/EquityChart";
+import Hero from "@/components/dash/Hero";
+import NewsTape from "@/components/dash/NewsTape";
 import { loadDashboard } from "@/queries/dashboard";
 
 export const dynamic = "force-dynamic";
@@ -12,15 +14,15 @@ function Stat({ label, value, sub, c }: { label: string; value: string; sub?: st
   return (
     <div className="card fade">
       <div className="muted text-xs uppercase tracking-wide">{label}</div>
-      <div className={`num text-2xl font-semibold mt-1 ${c ?? ""}`}>{value}</div>
+      <div className={`num stat-value font-semibold mt-1 ${c ?? ""}`}>{value}</div>
       {sub && <div className="muted text-xs mt-1">{sub}</div>}
     </div>
   );
 }
 function Section({ id, title, aud, children }: { id: string; title: string; aud: string; children: React.ReactNode }) {
   return (
-    <section id={id} className="min-h-[60vh] py-10 scroll-mt-14">
-      <h2 className="text-xl font-semibold">{title} <span className="muted text-xs font-normal ml-2">{aud}</span></h2>
+    <section id={id} className="py-8 scroll-mt-14">
+      <h2 className="section-title text-xl font-semibold">{title} <span className="muted text-xs font-normal ml-2">{aud}</span></h2>
       <div className="mt-4 space-y-4">{children}</div>
     </section>
   );
@@ -55,6 +57,8 @@ export default async function Page() {
         </div>
       </nav>
       <main className="max-w-6xl mx-auto px-4">
+        <Hero value={money(equity)} change={change === null ? "unknown" : money(change)} pct={pct(changePct)} up={(change ?? 0) >= 0} />
+        <NewsTape items={d.tape} />
         <p className="mt-4 text-xs rounded-lg border border-amber-400/30 bg-amber-400/10 text-amber-200 px-3 py-2">Paper trading, not investment advice. Pretend money on an Alpaca paper account with real market prices.</p>
         {!d.dbOk && <p className="mt-3 text-sm down">Some data could not be loaded and is shown as unknown.</p>}
 

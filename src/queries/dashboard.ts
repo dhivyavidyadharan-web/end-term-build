@@ -43,7 +43,7 @@ export async function loadDashboard() {
   const url = process.env.DATABASE_URL;
   const live = await loadLive();
     const sql = (url ? neon(url) : (async () => { throw new Error("no database"); })) as any;
-  const [equity, trades, decisions, positions, funnel, trust, rules, aiDaily, runs, reports, emails, closed] = await Promise.all([
+  const [equity, trades, decisions, positions, funnel, trust, rules, aiDaily, runs, reports, emails, closed, tape] = await Promise.all([
     safe(sql`SELECT at, equity FROM equity_snapshots ORDER BY at`, []),
     safe(sql`SELECT t.id, t.symbol, t.source, t.entry_price, t.qty, t.opened_at, t.exit_price, t.closed_at, t.exit_reason, t.pnl, n.headline, n.url
              FROM trades t LEFT JOIN news_items n ON n.id = t.news_id ORDER BY t.opened_at DESC LIMIT 200`, []),
@@ -58,6 +58,7 @@ export async function loadDashboard() {
     safe(sql`SELECT day::text AS day, body, sent_at FROM reports ORDER BY day DESC LIMIT 7`, []),
     safe(sql`SELECT subject, accepted, reason, changes, received_at FROM policy_emails ORDER BY received_at DESC LIMIT 10`, []),
     safe(sql`SELECT count(*)::int AS n, count(*) FILTER (WHERE pnl > 0)::int AS wins, coalesce(sum(pnl),0) AS pnl FROM trades WHERE closed_at IS NOT NULL`, [{ n: 0, wins: 0, pnl: 0 }]),
+    safe(sql`SELECT ticker, headline FROM news_items WHERE ticker IS NOT NULL ORDER BY published_at DESC LIMIT 14`, []),
   ]);
   return {
     dbOk: !!url && [equity, trades].every((x) => x.ok),
@@ -75,6 +76,7 @@ export async function loadDashboard() {
     runs: runs.data.map((r: any) => ({ phase: r.phase, ok: r.ok, detail: String(r.detail ?? "").slice(0, 140), at: new Date(r.at).toISOString() })),
     reports: reports.data.map((r: any) => ({ day: r.day as string, body: String(r.body ?? "") })),
     emails: emails.data.map((r: any) => ({ subject: r.subject, accepted: r.accepted, reason: r.reason, changes: r.changes })),
+    tape: tape.data.map((r: any) => ({ ticker: (r.ticker as string) ?? null, headline: String(r.headline ?? "") })),
     closed: { n: Number(closed.data[0].n), wins: Number(closed.data[0].wins), pnl: Number(closed.data[0].pnl) },
   };
 }
