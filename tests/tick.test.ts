@@ -189,7 +189,7 @@ describe("AI caps and prompt-injection handling", () => {
   it("daily cap is counted in the database before each call", async () => {
     const items = Array.from({ length: 8 }, (_, i) => makeNews({ externalId: "c" + i, ticker: "T" + i, headline: "different headline number " + i }));
     const t = makeDeps({ sources: [src(items)], env: { killSwitch: true } });
-    const today = new Date().toISOString().slice(0, 10);
+    const today = "2026-12-15"; // the fake clock's day, not the real one
     for (let i = 0; i < 280; i++) t.store.aiCalls.push({ day: today, at: 0 });
     await runTick(t.deps);
     expect(t.ai.calls).toBe(0);
