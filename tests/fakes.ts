@@ -156,7 +156,7 @@ export class FakeAi implements AiReader {
 export class FakeMail implements Mailer {
   sent: { to: string; subject: string; text: string }[] = [];
   inbox: InboundMail[] = [];
-  async send(to: string, subject: string, text: string) { this.sent.push({ to, subject, text }); }
+  async send(to: string, subject: string, text: string, html?: string) { this.sent.push({ to, subject, text, html } as never); }
   async fetchInbound() { return this.inbox; }
 }
 

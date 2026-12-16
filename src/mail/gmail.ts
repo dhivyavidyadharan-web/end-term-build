@@ -7,9 +7,9 @@ import type { InboundMail, Mailer } from "../contracts/types";
 export class GmailMailer implements Mailer {
   constructor(private user: string, private pass: string) {}
 
-  async send(to: string, subject: string, text: string) {
+  async send(to: string, subject: string, text: string, html?: string) {
     const t = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user: this.user, pass: this.pass } });
-    await t.sendMail({ from: this.user, to, subject, text });
+    await t.sendMail({ from: `Anchorline <${this.user}>`, to, subject, text, html });
   }
 
   /** Recent inbox messages with DKIM verified on the raw bytes. Message-ID dedupe happens in the store. */

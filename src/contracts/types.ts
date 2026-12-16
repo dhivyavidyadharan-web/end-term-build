@@ -114,7 +114,7 @@ export interface InboundMail {
   dkim: { pass: boolean; domain: string | null };
 }
 export interface Mailer {
-  send(to: string, subject: string, text: string): Promise<void>;
+  send(to: string, subject: string, text: string, html?: string): Promise<void>;
   fetchInbound(): Promise<InboundMail[]>;
 }
 
